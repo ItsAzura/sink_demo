@@ -702,3 +702,242 @@ body::before {
         font-size: 1rem;
     }
 }
+
+/* ========================================
+   Header Status Section
+   ======================================== */
+
+.header-status {
+    display: flex;
+    gap: var(--spacing-md);
+}
+
+.ws-status {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    padding: var(--spacing-sm) var(--spacing-lg);
+    border-radius: var(--radius-xl);
+    background: var(--bg-card);
+    font-size: 0.875rem;
+    font-weight: 500;
+}
+
+.ws-status.connected .status-dot {
+    background: var(--success-color);
+    box-shadow: 0 0 10px var(--success-color);
+}
+
+.ws-status.disconnected .status-dot {
+    background: var(--danger-color);
+    box-shadow: 0 0 10px var(--danger-color);
+}
+
+/* ========================================
+   Incoming Call Modal
+   ======================================== */
+
+.incoming-call-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.8);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+    animation: fadeIn 0.3s ease;
+}
+
+@keyframes fadeIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+.incoming-call-modal {
+    background: linear-gradient(145deg, rgba(30, 30, 50, 0.95), rgba(20, 20, 35, 0.98));
+    border: 1px solid rgba(102, 126, 234, 0.3);
+    border-radius: var(--radius-lg);
+    padding: var(--spacing-2xl);
+    text-align: center;
+    max-width: 400px;
+    width: 90%;
+    box-shadow: 
+        0 25px 50px rgba(0, 0, 0, 0.5),
+        0 0 100px rgba(102, 126, 234, 0.1);
+    animation: slideUp 0.4s ease;
+}
+
+@keyframes slideUp {
+    from { 
+        opacity: 0;
+        transform: translateY(30px) scale(0.95);
+    }
+    to { 
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+/* Ringing Animation */
+.ring-animation {
+    position: relative;
+    width: 120px;
+    height: 120px;
+    margin: 0 auto var(--spacing-xl);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.ring {
+    position: absolute;
+    border-radius: var(--radius-full);
+    border: 3px solid var(--success-color);
+    opacity: 0;
+}
+
+.ring-1 {
+    width: 60px;
+    height: 60px;
+    animation: ringPulse 2s ease-out infinite;
+}
+
+.ring-2 {
+    width: 90px;
+    height: 90px;
+    animation: ringPulse 2s ease-out infinite 0.5s;
+}
+
+.ring-3 {
+    width: 120px;
+    height: 120px;
+    animation: ringPulse 2s ease-out infinite 1s;
+}
+
+@keyframes ringPulse {
+    0% {
+        opacity: 1;
+        transform: scale(0.5);
+    }
+    100% {
+        opacity: 0;
+        transform: scale(1);
+    }
+}
+
+.phone-icon {
+    font-size: 3rem;
+    animation: shake 0.5s infinite;
+    z-index: 1;
+}
+
+@keyframes shake {
+    0%, 100% { transform: rotate(-5deg); }
+    50% { transform: rotate(5deg); }
+}
+
+/* Caller Info */
+.caller-info h2 {
+    font-size: 1.5rem;
+    color: var(--text-primary);
+    margin-bottom: var(--spacing-sm);
+}
+
+.caller-number {
+    font-size: 1.75rem;
+    font-weight: 700;
+    color: var(--success-color);
+    font-family: 'Courier New', monospace;
+    letter-spacing: 2px;
+}
+
+/* Call Timer */
+.call-timer {
+    margin: var(--spacing-lg) 0;
+    padding: var(--spacing-sm) var(--spacing-md);
+    background: rgba(255, 255, 255, 0.05);
+    border-radius: var(--radius-sm);
+    color: var(--text-muted);
+    font-size: 0.9rem;
+}
+
+/* Call Actions */
+.call-actions {
+    display: flex;
+    gap: var(--spacing-lg);
+    justify-content: center;
+    margin-top: var(--spacing-xl);
+}
+
+.btn-accept {
+    background: var(--success-gradient);
+    color: white;
+    padding: var(--spacing-lg) var(--spacing-2xl);
+    border-radius: var(--radius-xl);
+    font-size: 1.1rem;
+    box-shadow: 0 5px 25px rgba(17, 153, 142, 0.4);
+    min-width: 140px;
+}
+
+.btn-accept:hover:not(:disabled) {
+    transform: scale(1.05);
+    box-shadow: 0 10px 40px rgba(17, 153, 142, 0.6);
+}
+
+.btn-decline {
+    background: var(--danger-gradient);
+    color: white;
+    padding: var(--spacing-lg) var(--spacing-2xl);
+    border-radius: var(--radius-xl);
+    font-size: 1.1rem;
+    box-shadow: 0 5px 25px rgba(235, 51, 73, 0.4);
+    min-width: 140px;
+}
+
+.btn-decline:hover:not(:disabled) {
+    transform: scale(1.05);
+    box-shadow: 0 10px 40px rgba(235, 51, 73, 0.6);
+}
+
+.btn-icon {
+    font-size: 1.25rem;
+    margin-right: var(--spacing-sm);
+}
+
+/* Responsive Incoming Call Modal */
+@media (max-width: 480px) {
+    .incoming-call-modal {
+        padding: var(--spacing-xl);
+    }
+    
+    .ring-animation {
+        width: 100px;
+        height: 100px;
+    }
+    
+    .ring-1 { width: 50px; height: 50px; }
+    .ring-2 { width: 75px; height: 75px; }
+    .ring-3 { width: 100px; height: 100px; }
+    
+    .phone-icon {
+        font-size: 2.5rem;
+    }
+    
+    .caller-number {
+        font-size: 1.5rem;
+    }
+    
+    .call-actions {
+        flex-direction: column;
+    }
+    
+    .btn-accept,
+    .btn-decline {
+        width: 100%;
+    }
+}

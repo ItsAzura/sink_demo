@@ -8,9 +8,21 @@ import {
     isCallActive,
     terminateClient,
     isClientInitialized,
-    fullCleanup
+    joinConference,
+    leaveConference,
+    answerIncomingCall,
+    declineIncomingCall,
+    setAutoAnswer,
+    resumeAudioContext
 } from '../services/sinch';
-import { checkHealth } from '../services/api';
+import { checkHealth, acceptCall, declineCall, hangupPstnCall } from '../services/api';
+import { 
+    connectWebSocket, 
+    disconnectWebSocket, 
+    setWebSocketCallbacks,
+    isWebSocketConnected 
+} from '../services/websocket';
+import IncomingCallModal from './IncomingCallModal';
 
 // Call status enum
 const CallStatus = {
@@ -19,7 +31,8 @@ const CallStatus = {
     PROGRESSING: 'progressing',
     RINGING: 'ringing',
     ESTABLISHED: 'established',
-    ENDED: 'ended'
+    ENDED: 'ended',
+    INCOMING: 'incoming'
 };
 
 function PhoneDialer() {
@@ -33,7 +46,23 @@ function PhoneDialer() {
     const [error, setError] = useState('');
     const [callDuration, setCallDuration] = useState(0);
     const [backendStatus, setBackendStatus] = useState('checking');
+    const [wsStatus, setWsStatus] = useState('disconnected');
     const [logs, setLogs] = useState([]);
+    
+    // Incoming call state
+    const [incomingCall, setIncomingCall] = useState(null);
+    const [isProcessingIncoming, setIsProcessingIncoming] = useState(false);
+    const [activeCallId, setActiveCallId] = useState(null); // Track PSTN call ID for hangup
+
+    // Refs to track current state for callbacks (avoid stale closure)
+    const isProcessingRef = useRef(false);
+    const callStatusRef = useRef(CallStatus.IDLE);
+    const incomingCallRef = useRef(null);
+
+    // Sync refs with state
+    useEffect(() => { isProcessingRef.current = isProcessingIncoming; }, [isProcessingIncoming]);
+    useEffect(() => { callStatusRef.current = callStatus; }, [callStatus]);
+    useEffect(() => { incomingCallRef.current = incomingCall; }, [incomingCall]);
 
     // Add log entry
     const addLog = useCallback((message, type = 'info') => {
@@ -49,6 +78,100 @@ function PhoneDialer() {
             addLog(isHealthy ? 'Backend connected' : 'Backend offline', isHealthy ? 'success' : 'error');
         };
         checkBackend();
+    }, [addLog]);
+
+    // Initialize WebSocket connection
+    useEffect(() => {
+        // Setup WebSocket callbacks
+        setWebSocketCallbacks({
+            onConnect: () => {
+                setWsStatus('connected');
+                addLog('WebSocket connected', 'success');
+            },
+            onDisconnect: () => {
+                setWsStatus('disconnected');
+                addLog('WebSocket disconnected', 'info');
+            },
+            onIncomingCall: (data) => {
+                // Use refs to get current values (avoid stale closure)
+                const currentProcessing = isProcessingRef.current;
+                const currentCallStatus = callStatusRef.current;
+                const currentIncomingCall = incomingCallRef.current;
+                
+                // Don't show popup if we're already processing this call
+                if (currentProcessing) {
+                    console.log('[WS] Ignoring incoming_call, already processing');
+                    return;
+                }
+                
+                // Don't show popup if we're already in a call
+                if (currentCallStatus === CallStatus.ESTABLISHED) {
+                    console.log('[WS] Ignoring incoming_call, already in a call');
+                    return;
+                }
+                
+                // Don't show popup if this callId is already showing
+                if (currentIncomingCall?.callId === data.callId) {
+                    console.log('[WS] Ignoring duplicate incoming_call for same callId');
+                    return;
+                }
+                
+                addLog(`📞 Incoming call from ${data.callerNumber}`, 'success');
+                setIncomingCall({
+                    callId: data.callId,
+                    callerNumber: data.callerNumber,
+                    conferenceId: data.conferenceId
+                });
+            },
+            onCallAccepted: (data) => {
+                addLog(`Call accepted, conference: ${data.conferenceId}`, 'success');
+                // Note: Don't clear incomingCall here - it will be cleared by handleAcceptCall
+                // Clearing here would affect other clients in multi-client scenario
+            },
+            onCallDeclined: (data) => {
+                addLog('Call declined', 'info');
+                // Only clear if this is the current incoming call
+                setIncomingCall(prev => {
+                    if (prev?.callId === data.callId) {
+                        return null;
+                    }
+                    return prev;
+                });
+            },
+            onCallEnded: (data) => {
+                addLog(`Call ended: ${data.reason || 'Unknown'}`, 'info');
+                // Only clear if this is the current incoming call
+                setIncomingCall(prev => {
+                    if (prev?.callId === data.callId) {
+                        return null;
+                    }
+                    return prev;
+                });
+                setCallStatus(CallStatus.ENDED);
+                setTimeout(() => setCallStatus(CallStatus.IDLE), 2000);
+            },
+            onCallTimeout: (data) => {
+                addLog('Incoming call timed out', 'info');
+                // Only clear if this is the current incoming call
+                setIncomingCall(prev => {
+                    if (prev?.callId === data.callId) {
+                        return null;
+                    }
+                    return prev;
+                });
+            },
+            onError: (error) => {
+                addLog(`WebSocket error: ${error}`, 'error');
+            }
+        });
+
+        // Connect to WebSocket
+        connectWebSocket();
+
+        // Cleanup on unmount
+        return () => {
+            disconnectWebSocket();
+        };
     }, [addLog]);
 
     // Call duration timer
@@ -89,12 +212,30 @@ function PhoneDialer() {
             onCallEstablished: () => {
                 setCallStatus(CallStatus.ESTABLISHED);
                 addLog('Call established!', 'success');
+                // Clear incoming call popup if it's still showing
+                setIncomingCall(null);
+                setIsProcessingIncoming(false);
             },
             onCallEnded: (call) => {
                 setCallStatus(CallStatus.ENDED);
                 const reason = call.endCauseDescription || call.endCause || 'Unknown';
                 addLog(`Call ended. Reason: ${reason}`, call.endCause === 4 || call.endCause === 'FAILURE' ? 'error' : 'info');
                 setTimeout(() => setCallStatus(CallStatus.IDLE), 2000);
+                // Clear incoming call state
+                setIncomingCall(null);
+                setIsProcessingIncoming(false);
+            },
+            // NEW: Handle incoming calls from SDK (connectMxp approach)
+            onIncomingCall: (data) => {
+                console.log('[PhoneDialer] SDK incoming call:', data);
+                addLog(`📞 SDK Incoming call from ${data.callerNumber}`, 'success');
+                
+                // Show incoming call popup
+                setIncomingCall({
+                    callId: data.callId,
+                    callerNumber: data.callerNumber,
+                    method: 'connectMxp'  // Mark as SDK-based call
+                });
             },
             onError: (errorMsg) => {
                 setError(errorMsg);
@@ -184,11 +325,108 @@ function PhoneDialer() {
         }
     };
 
-    // Handle hang up
-    const handleHangUp = () => {
+    // Handle hang up - also disconnect PSTN call if it's an incoming call
+    const handleHangUp = async () => {
         addLog('Hanging up...', 'info');
-        hangUp();
+        hangUp(); // Disconnect web side (leaves conference)
+        
+        // If we have an active PSTN call, disconnect it too
+        if (activeCallId) {
+            try {
+                console.log('[PhoneDialer] Disconnecting PSTN call:', activeCallId);
+                await hangupPstnCall(activeCallId);
+                addLog('PSTN call disconnected', 'info');
+            } catch (err) {
+                console.log('[PhoneDialer] Could not disconnect PSTN (may have already ended):', err.message);
+            }
+            setActiveCallId(null);
+        }
+        
         setCallStatus(CallStatus.IDLE);
+    };
+
+    // Handle accept incoming call
+    // PARK + CONFERENCE FLOW:
+    // 1. Call backend accept API (connects PSTN to conference)
+    // 2. Wait a moment for PSTN to join
+    // 3. Web user joins same conference via SDK
+    const handleAcceptCall = async () => {
+        if (!incomingCall) return;
+        
+        console.log('[PhoneDialer] User clicked ACCEPT button for call:', incomingCall.callId);
+        setIsProcessingIncoming(true);
+        addLog(`Accepting call from ${incomingCall.callerNumber}...`, 'info');
+        
+        try {
+            // CRITICAL: Resume Audio Context immediately on user interaction
+            await resumeAudioContext();
+
+            // Save callId for later hangup
+            setActiveCallId(incomingCall.callId);
+            
+            // Step 1: Tell backend to connect PSTN caller to conference
+            console.log('[PhoneDialer] Step 1: Connecting PSTN to conference...');
+            const result = await acceptCall(incomingCall.callId);
+            console.log('[PhoneDialer] Backend response:', result);
+            
+            if (!result.conferenceId) {
+                throw new Error('No conference ID returned from backend');
+            }
+            
+            addLog(`Conference ID: ${result.conferenceId}`, 'info');
+            
+            // Step 2: Wait for PSTN caller to join conference
+            console.log('[PhoneDialer] Step 2: Waiting for PSTN to join conference...');
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            
+            // Step 3: Join the conference as web user
+            console.log('[PhoneDialer] Step 3: Joining conference as web user...');
+            addLog('Joining conference...', 'info');
+            
+            await joinConference(result.conferenceId);
+            
+            setIncomingCall(null);
+            setIsProcessingIncoming(false);
+            setCallStatus(CallStatus.ESTABLISHED);
+            addLog('Connected to caller!', 'success');
+            
+        } catch (err) {
+            setError(err.message);
+            addLog(`Failed to accept call: ${err.message}`, 'error');
+            setIsProcessingIncoming(false);
+            setActiveCallId(null);
+            setIncomingCall(null);
+        }
+    };
+
+    // Handle decline incoming call
+    const handleDeclineCall = async () => {
+        if (!incomingCall) return;
+        
+        setIsProcessingIncoming(true);
+        addLog('Declining call...', 'info');
+        
+        try {
+            // Check if this is a connectMxp call (SDK-based) or conference-based
+            if (incomingCall.method === 'connectMxp') {
+                // CONNECTMXP APPROACH: Use SDK to decline the call
+                console.log('[PhoneDialer] Using connectMxp approach - declining via SDK');
+                declineIncomingCall();
+                addLog('Call declined via SDK', 'info');
+            } else {
+                // CONFERENCE APPROACH: Call backend API
+                console.log('[PhoneDialer] Using conference approach - declining via backend');
+                await declineCall(incomingCall.callId);
+                addLog('Call declined', 'info');
+            }
+            
+            setIncomingCall(null);
+            setIsProcessingIncoming(false);
+        } catch (err) {
+            addLog(`Failed to decline call: ${err.message}`, 'error');
+            setIsProcessingIncoming(false);
+            setIncomingCall(null);
+        }
     };
 
     // Handle disconnect client (full cleanup including token cache)
@@ -213,6 +451,8 @@ function PhoneDialer() {
                 return { text: `On Call - ${formatDuration(callDuration)}`, color: 'status-established' };
             case CallStatus.ENDED:
                 return { text: 'Call Ended', color: 'status-ended' };
+            case CallStatus.INCOMING:
+                return { text: 'Incoming Call', color: 'status-ringing' };
             default:
                 return { text: 'Ready', color: 'status-idle' };
         }
@@ -223,15 +463,31 @@ function PhoneDialer() {
 
     return (
         <div className="phone-dialer">
+            {/* Incoming Call Modal */}
+            <IncomingCallModal
+                isVisible={incomingCall !== null}
+                callerNumber={incomingCall?.callerNumber}
+                callId={incomingCall?.callId}
+                onAccept={handleAcceptCall}
+                onDecline={handleDeclineCall}
+                isProcessing={isProcessingIncoming}
+            />
+            
             {/* Header */}
             <header className="dialer-header">
                 <div className="logo">
                     <span className="logo-icon">📞</span>
                     <h1>Sinch Voice Demo</h1>
                 </div>
-                <div className={`backend-status ${backendStatus}`}>
-                    <span className="status-dot"></span>
-                    Backend: {backendStatus}
+                <div className="header-status">
+                    <div className={`backend-status ${backendStatus}`}>
+                        <span className="status-dot"></span>
+                        Backend: {backendStatus}
+                    </div>
+                    <div className={`ws-status ${wsStatus}`}>
+                        <span className="status-dot"></span>
+                        WS: {wsStatus}
+                    </div>
                 </div>
             </header>
 

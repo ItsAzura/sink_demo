@@ -58,3 +58,71 @@ export async function checkHealth() {
         return false;
     }
 }
+
+/**
+ * Accept an incoming call
+ * @param {string} callId - The call ID to accept
+ * @returns {Promise<{conferenceId: string, callerNumber: string}>}
+ */
+export async function acceptCall(callId) {
+    const response = await fetch(`${API_URL}/api/voice/accept`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ callId })
+    });
+    
+    const data = await response.json();
+    
+    if (!data.success) {
+        throw new Error(data.error || 'Failed to accept call');
+    }
+    
+    return {
+        conferenceId: data.conferenceId,
+        callerNumber: data.callerNumber
+    };
+}
+
+/**
+ * Decline an incoming call
+ * @param {string} callId - The call ID to decline
+ * @returns {Promise<void>}
+ */
+export async function declineCall(callId) {
+    const response = await fetch(`${API_URL}/api/voice/decline`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ callId })
+    });
+    
+    const data = await response.json();
+    
+    if (!data.success) {
+        throw new Error(data.error || 'Failed to decline call');
+    }
+}
+
+/**
+ * Hangup an accepted call (ends PSTN caller connection)
+ * @param {string} callId - The call ID to hangup
+ * @returns {Promise<void>}
+ */
+export async function hangupPstnCall(callId) {
+    const response = await fetch(`${API_URL}/api/voice/hangup`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ callId })
+    });
+    
+    const data = await response.json();
+    
+    if (!data.success) {
+        throw new Error(data.error || 'Failed to hangup call');
+    }
+}

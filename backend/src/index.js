@@ -2,10 +2,48 @@ require('dotenv').config();
 
 const express = require('express');
 const cors = require('cors');
+const http = require('http');
+const { WebSocketServer } = require('ws');
 const authRoutes = require('./routes/auth');
+const voiceWebhooks = require('./routes/voiceWebhooks');
 
 const app = express();
 const PORT = process.env.PORT || 3001;
+
+// Create HTTP server
+const server = http.createServer(app);
+
+// Create WebSocket server
+const wss = new WebSocketServer({ server });
+
+// Set WebSocket server in voice webhooks
+voiceWebhooks.setWebSocketServer(wss);
+
+// WebSocket connection handling
+wss.on('connection', (ws, req) => {
+    console.log('[WebSocket] Client connected from:', req.socket.remoteAddress);
+    
+    // Send welcome message
+    ws.send(JSON.stringify({
+        type: 'connected',
+        message: 'WebSocket connected successfully'
+    }));
+    
+    // Handle incoming messages
+    ws.on('message', (message) => {
+        console.log('[WebSocket] Received:', message.toString());
+    });
+    
+    // Handle disconnect
+    ws.on('close', () => {
+        console.log('[WebSocket] Client disconnected');
+    });
+    
+    // Handle errors
+    ws.on('error', (error) => {
+        console.error('[WebSocket] Error:', error);
+    });
+});
 
 // Middleware
 app.use(cors({
@@ -22,6 +60,7 @@ app.use((req, res, next) => {
 
 // Routes
 app.use('/api/auth', authRoutes);
+app.use('/api/voice', voiceWebhooks);
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {
@@ -49,19 +88,23 @@ app.use((req, res) => {
     });
 });
 
-// Start server
-app.listen(PORT, () => {
+// Start server (using HTTP server for WebSocket support)
+server.listen(PORT, () => {
     console.log(`
 ╔═══════════════════════════════════════════════════════════╗
 ║           Sinch Demo Backend Server                       ║
 ╠═══════════════════════════════════════════════════════════╣
 ║  Server running on: http://localhost:${PORT}                 ║
+║  WebSocket URL:     ws://localhost:${PORT}                   ║
 ║  Frontend URL:      ${process.env.FRONTEND_URL || 'http://localhost:5173'}        ║
 ║                                                           ║
 ║  Endpoints:                                               ║
-║  - GET  /api/health       Health check                    ║
-║  - GET  /api/auth/config  Get Sinch configuration         ║
-║  - POST /api/auth/token   Generate JWT token              ║
+║  - GET  /api/health        Health check                   ║
+║  - GET  /api/auth/config   Get Sinch configuration        ║
+║  - POST /api/auth/token    Generate JWT token             ║
+║  - POST /api/voice/callback  Sinch webhook (ICE/ACE/DiCE) ║
+║  - POST /api/voice/accept  Accept incoming call           ║
+║  - POST /api/voice/decline Decline incoming call          ║
 ╚═══════════════════════════════════════════════════════════╝
     `);
 
